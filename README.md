@@ -2,7 +2,7 @@
 
 Le plugin `second-cerveau` installe et entretient un second cerveau : un dossier de notes, le vault, que Claude lit et met à jour pendant vos sessions de travail. L'installation pose la structure et des fiches vides ; le contenu entre ensuite au fil de l'usage.
 
-Public : dirigeants et consultants qui travaillent avec Claude Code, dans le terminal ou dans l'app Claude. Guide à jour de la version 5.3.1, le 29/10/2026.
+Public : dirigeants et consultants qui travaillent avec Claude Code, dans le terminal ou dans l'app Claude. Guide à jour de la version 5.4.0, le 21/12/2026.
 
 ## Le plugin en bref
 
@@ -91,6 +91,8 @@ Un skill est une procédure que Claude lance de lui-même quand votre demande lu
 ### Depuis un dossier de projet
 
 Le vault suit aussi le travail mené ailleurs, dans le dépôt de code d'un client ou un dossier OneDrive. Ouvrez une session dans ce dossier et dites « créer le projet X », ou « complète le projet X » si la fiche existe : Claude relie le dossier à la fiche. En fin de session, il met à jour cette fiche seule et note ce qui concerne les autres dans sa section « À répercuter ».
+
+Si plusieurs sessions travaillent sur le même projet, chacune peut consulter les passages utiles de la fiche. Une seule session regroupe les changements et met la fiche à jour. La [référence technique](docs/reference-technique.md#sessions-parallèles) détaille les réglages.
 
 ## Importer un ensemble de documents
 

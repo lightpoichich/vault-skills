@@ -6,16 +6,33 @@
 # Rappel du rituel d'audit : dernier rapport audit-vault-{date}.md plus vieux que AUDIT_REMINDER_DAYS (30).
 # Mise à niveau disponible : fiche d'installation `_Meta/installation.md` absente, ou gabarits changés (vault-upgrade.py check).
 #
-# Portée : le plugin est actif dans toute session Claude Code → racine = vault contenant le cwd
-# (CLAUDE_PROJECT_DIR, sinon "cwd" du JSON stdin), en remontant jusqu'à trouver `_Meta/`.
-# Hors vault : no-op silencieux. Config optionnelle : `{vault}/_Meta/hooks.conf` (voir vault-lib.sh).
+# Dans le vault, bilan de santé. Depuis un projet relié, indiquer le chemin de sa fiche.
+# Config optionnelle : `{vault}/_Meta/hooks.conf`.
 # Dépendances : bash + python3. Pas de jq.
 
 . "$(dirname "$0")/vault-lib.sh"
 HOOKS_DIR="$(cd "$(dirname "$0")" && pwd)"
 HOOK_INPUT="$(cat 2>/dev/null || true)"
 
-VAULT="$(vault_root "${CLAUDE_PROJECT_DIR:-}")" || VAULT="$(vault_root "$(stdin_field cwd)")" || exit 0
+LAUNCH_DIR="$(vault_session_dir)"
+if ! VAULT="$(vault_root "$LAUNCH_DIR")"; then
+  vault_sync_scope "$LAUNCH_DIR" || exit 0
+  [ "$MODE" = projet ] || exit 0
+  python3 - "$SHEET" "$SKIP_NUDGE" <<'PY'
+import json, sys
+sheet, skip_nudge = sys.argv[1:]
+context = (f"La fiche projet se trouve dans {json.dumps(sheet, ensure_ascii=False)}. "
+           "Consulte les passages utiles si la tâche dépend du suivi ou d’une décision antérieure. ")
+if skip_nudge == "1":
+    context += ("Depuis ce worktree, laisse par défaut la mise à jour à la session principale. "
+                "Transmets-lui les changements utiles avec leurs sources.")
+else:
+    context += "Si le suivi change, utilise second-cerveau:sync-vault en mode projet pour cette fiche seule."
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}},
+                 ensure_ascii=False))
+PY
+  exit 0
+fi
 cd "$VAULT" 2>/dev/null || exit 0
 
 # Auto-fix inerte : purge des .DS_Store (jamais de dossier vide)
@@ -25,7 +42,7 @@ DSSTORE=$(find . -type f -name '.DS_Store' 2>/dev/null | wc -l | tr -d ' ')
 # Fiches au-dessus de leur budget de taille (rotation des journaux, voir vault-journal.py) : signalement seul.
 JOURNAL_SUMMARY="$(python3 "$HOOKS_DIR/vault-journal.py" check --vault "$VAULT" --summary 2>/dev/null)"
 # Mémoire native du dossier de lancement (budget de l'index, sensible apparent, voir vault-memory.py) : signalement seul.
-LAUNCH_DIR="${CLAUDE_PROJECT_DIR:-$(stdin_field cwd)}"; [ -d "$LAUNCH_DIR" ] || LAUNCH_DIR="$VAULT"
+[ -d "$LAUNCH_DIR" ] || LAUNCH_DIR="$VAULT"
 MEMORY_SUMMARY="$(cd "$LAUNCH_DIR" 2>/dev/null && python3 "$HOOKS_DIR/vault-memory.py" check --vault "$VAULT" --summary 2>/dev/null)"
 # Mise à niveau du vault (fiche d'installation absente, ou gabarits du plugin changés depuis l'intégration, voir vault-upgrade.py) :
 # signalement seul, rien quand il n'y a rien à faire. UPGRADE_REMINDER=0 coupe le signal.

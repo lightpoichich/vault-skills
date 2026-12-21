@@ -45,16 +45,30 @@ Les skills d'usage quotidien fonctionnent aussi depuis un dossier situé hors du
 - **Liaison** : `structurer` pose les champs `repo:` et `dossier-travail:` dans la fiche. Un projet situé dans un sous-dossier du dépôt porte le suffixe `#sous-dossier`, par exemple `https://github.com/org/repo#apps/api`.
 - **Plusieurs postes** : `dossier-travail:` accepte une liste, un chemin par poste, par exemple `dossier-travail: [/Users/x/OneDrive/Client, /mnt/c/Users/x/OneDrive/Client]`. Lancé depuis un nouveau poste, `structurer` ajoute le chemin courant. Un chemin égal au dossier personnel ou à l'un de ses parents est ignoré.
 
+### Sessions parallèles
+
+Au démarrage dans un projet relié, le hook indique le chemin de la fiche sans en charger le contenu. Les imports explicites des fichiers `CLAUDE.md` et `CLAUDE.local.md` continuent de s’appliquer. Pour réserver un import à la copie principale, le placer dans son `CLAUDE.local.md` non versionné.
+
+Un worktree lié conserve le sous-dossier du dépôt pour la recherche par `repo:` et par `dossier-travail:`. Après les chemins déclarés pour ce worktree, le résolveur essaie le chemin équivalent dans la copie principale. Le repli par slug utilise cette copie pour éviter une collision avec le nom du worktree.
+
+Par défaut, le hook invite à regrouper les mises à jour dans la copie principale pour éviter que plusieurs sessions réécrivent la même fiche. Les réglages `SYNC_NUDGE` et `SYNC_NUDGE_WORKTREES` s’appliquent à l’indication de démarrage et au rappel de fin de tour. Ils ne modifient pas les droits d’écriture.
+
+### Vérifier le pont Codex
+
+Dans une installation qui partage les skills et hooks de Claude Code avec Codex, vérifier dans `skills/list` les six skills `second-cerveau:*` et dans `hooks/list` les hooks actifs et approuvés pour chaque dossier. Le pont doit charger les imports Claude, appeler `vault-health.sh` au démarrage et `vault-sync-nudge.sh` à l’arrêt. Après `apply_patch`, il doit passer chaque note modifiée à `vault-note-guard.sh` comme `tool_input.file_path`. L’approbation des imports dans la configuration de Claude Code reste propre à Claude Code.
+
+Depuis la racine du dépôt, `python3 -m unittest dev.tests.test_vault_resolve` rejoue les parcours sur un vault temporaire. Le test Codex utilise le résultat `FileChange` du journal JSONL de Codex 0.179.0. Seul un ajout ou une modification réussie de la fiche résolue remet les seuils à zéro en mode projet. Une simple mention, un patch refusé ou une écriture dans une autre fiche laisse le rappel actif. Une écriture par commande shell ne produit pas ce résultat.
+
 ## Hooks du plugin
 
 Le plugin installe quatre hooks, actifs dans toute session Claude Code. Hors d'un vault ou d'un dossier relié à un vault, ils ne produisent rien.
 
 | Hook | Événement | Rôle |
 |---|---|---|
-| `vault-health.sh` | démarrage de session | injecte un bilan de santé dans le contexte (notes d'Inbox anciennes, notes sans `type`, fiches au-dessus de leur budget de taille, mémoire native au-dessus de son budget ou au contenu sensible apparent, dernier audit trop ancien, mise à niveau du vault disponible) et supprime les fichiers `.DS_Store` |
+| `vault-health.sh` | démarrage de session | dans le vault, injecte un bilan de santé (Inbox, types, taille des fiches, mémoire native, audit, mise à niveau) et supprime les fichiers `.DS_Store`. Dans un projet relié, indique la fiche et les consignes de mise à jour |
 | `vault-approve-imports.sh` | démarrage de session | approuve pour le dossier courant les imports du vault, que Claude Code ignorerait sinon comme imports externes |
 | `vault-note-guard.sh` | après l'écriture d'une note | renseigne `created` et `updated` dans un frontmatter existant, signale un frontmatter absent ou un nom de fichier hors kebab-case |
-| `vault-sync-nudge.sh` | fin de tour | demande une fois `sync-vault` depuis le vault ou depuis un dossier de travail relié, quand les seuils de volume et de durée sont atteints ; un `sync-vault` lancé à la main, ou une fiche projet écrite directement depuis son dossier de travail, repart les seuils à zéro ; aucun rappel depuis un worktree git lié |
+| `vault-sync-nudge.sh` | fin de tour | demande une fois `sync-vault` depuis le vault ou depuis un dossier de travail relié, quand les seuils de volume et de durée sont atteints ; un `sync-vault` lancé à la main, ou une fiche projet écrite directement depuis son dossier de travail, remet les seuils à zéro. Par défaut, aucun rappel depuis un worktree git lié |
 
 ### Réglages des hooks
 
@@ -69,7 +83,7 @@ Les réglages se placent dans `{vault}/_Meta/hooks.conf`. `installer` y copie le
 - **`UPGRADE_REMINDER`** : la valeur `0` coupe le signal de mise à niveau disponible (fiche d'installation `_Meta/installation.md` absente, ou unité remplaçable, en fusion ou nouvelle, ou migration en attente). Voir « Mise à niveau des vaults installés ».
 - **`JOURNAL_ROTATION`**, **`JOURNAL_MAX_KB_{TYPE}`**, **`JOURNAL_MAX_KB`**, **`JOURNAL_SECTIONS`**, **`JOURNAL_KEEP`** : rotation des journaux de fiche, voir plus bas. Sans ces clés : rotation coupée, 20 Ko pour une area, 30 Ko pour un projet, section `Journal`, 5 entrées gardées. Le gabarit `hooks.conf` de `installer` pose `JOURNAL_ROTATION=1` : un nouveau vault a la rotation active.
 - **`MEMORY_MAX_LINES`**, **`MEMORY_MAX_KB`**, **`MEMORY_CURATION_DAYS`** : budget de l'index de la mémoire native (120 lignes et 16 000 caractères par défaut, environ 60 % du plafond de Claude Code) et délai de curation complète (30 jours). Voir plus bas.
-- **`SYNC_NUDGE_WORKTREES`** : la valeur `1` rétablit le rappel dans les worktrees git liés. Par défaut, les sous-agents qui traitent des tickets en parallèle dans des worktrees ne reçoivent pas de rappel, et l'orchestrateur synchronise une seule fois depuis le checkout principal.
+- **`SYNC_NUDGE_WORKTREES`** rétablit le rappel dans les worktrees git liés quand sa valeur est `1`. Par défaut, seule la copie principale reçoit le rappel.
 
 ### Rotation des journaux de fiche
 
