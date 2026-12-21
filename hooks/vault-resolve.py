@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """vault-resolve.py — depuis un dossier quelconque, retrouve le vault et la fiche projet qui lui correspondent.
 
-Utilisé par le hook Stop `vault-sync-nudge.sh` et par les skills `sync-vault` et `structurer` (règle de
+Utilisé par les hooks SessionStart et Stop et par les skills `sync-vault` et `structurer` (règle de
 liaison, côté déterministe).
 
   vault-resolve.py [dossier]            → JSON  {"mode", "vault", "sheet", "repo", "subpath", "match"}
@@ -23,7 +23,8 @@ Fiche : dans `{vault}/10-Projects/`, par ordre de priorité —
      accepte un chemin ou une liste (`[a, b]` ou une puce `- a` par ligne), un chemin par poste. Un chemin égal à
      `~` ou à l'un de ses ancêtres est ignoré ;
   3. slug de la fiche = nom du dossier (ou de la racine du dépôt). Dans un dépôt git seulement : hors git, un
-     dossier nommé comme une fiche ne s'y relie pas par hasard.
+     dossier nommé comme une fiche ne s'y relie pas par hasard. Dans un worktree lié, la recherche
+     par dossier et par slug tient compte du chemin équivalent dans la copie principale.
 Dépendances : python3 (+ git dans un dépôt). Jamais d'écriture.
 """
 import os, re, sys, json, shlex, subprocess
@@ -47,6 +48,15 @@ def git(*args, cwd):
     except Exception:
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def git_root(d):
+    """Racine de la copie principale, partagée par les worktrees et la mémoire du dépôt."""
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=d)
+    if common and os.path.basename(common.rstrip("/")) == ".git":
+        return os.path.realpath(os.path.dirname(common.rstrip("/")))
+    top = git("rev-parse", "--show-toplevel", cwd=d)
+    return os.path.realpath(top) if top else None
 
 
 def repo_key(url):
@@ -209,12 +219,16 @@ def resolve(d):
     top = git("rev-parse", "--show-toplevel", cwd=d)
     top = os.path.realpath(top) if top else ""
     key = sub = ""
+    roots = [(d, top)]
     if top:
         remote = git("remote", "get-url", "origin", cwd=top)
         key = repo_key(remote)
         sub = os.path.relpath(d, top).replace(os.sep, "/")
         sub = "" if sub == "." else sub
         res.update(repo=remote, subpath=sub)
+        main = git_root(top)
+        if main and main != top:
+            roots.append((os.path.join(main, sub) if sub else main, main))
 
     for vault in candidate_vaults(d):
         best = None  # (rang, -spécificité, chemin)
@@ -230,16 +244,18 @@ def resolve(d):
                         best = cand
                     continue
             # 2. dossier-travail (le dossier ou un ancêtre ; dans un dépôt, jusqu'à sa racine)
-            dts = [dt for dt in work_dirs(fm) if under(d, dt) and (not top or under(dt, top))]
+            dts = [(i, -len(dt)) for dt in work_dirs(fm) for i, (path, root) in enumerate(roots)
+                   if under(path, dt) and (not root or under(dt, root))]
             if dts:
-                cand = (2, -max(len(dt) for dt in dts), p, "dossier-travail")
+                cand = (2, min(dts), p, "dossier-travail")
                 if best is None or cand[:2] < best[:2]:
                     best = cand
                 continue
             # 3. slug (dépôt git seulement)
             slug = os.path.basename(p)[:-3]
-            if top and slug in (os.path.basename(d), os.path.basename(top)):
-                cand = (3, 0 if slug == os.path.basename(d) else 1, p, "slug")
+            path, root = roots[-1]  # Le nom d'un worktree de ticket n'est pas un slug de projet.
+            if root and slug in (os.path.basename(path), os.path.basename(root)):
+                cand = (3, 0 if slug == os.path.basename(path) else 1, p, "slug")
                 if best is None or cand[:2] < best[:2]:
                     best = cand
         if best:

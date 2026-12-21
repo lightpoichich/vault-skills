@@ -15,6 +15,9 @@ Un seul skill de répercussion, deux modes. Le mode vient du script de résoluti
 déduction : depuis le vault, toutes les fiches ; depuis un dossier de travail relié, la seule fiche
 projet.
 
+Si plusieurs sessions travaillent sur le même projet, une seule consolide les changements
+dans la fiche. Les autres lui transmettent les faits utiles avec leurs sources.
+
 ## Entrées attendues
 - La conversation en cours : décisions, statuts, todos, faits et contacts nouveaux. C'est le signal
   premier dans les deux modes.
@@ -30,14 +33,18 @@ projet.
 `none`), `vault` (racine), `sheet` (fiche projet), `repo` (remote `origin`, vide hors dépôt git),
 `subpath` et `match`.
 
-Si `CLAUDE_PLUGIN_ROOT` est inconnu, appliquer la règle décrite dans la docstring du script :
+Sous Codex, si `CLAUDE_PLUGIN_ROOT` manque, remonter de trois niveaux depuis le fichier
+`SKILL.md` réel (après résolution des liens symboliques) et vérifier que `hooks/vault-resolve.py`
+existe à cette racine. Utiliser cette racine pour toutes les commandes du skill.
+
+Si le script est absent, appliquer la règle décrite dans sa docstring :
 - dans le vault : un ancêtre du dossier contient `_Meta/` ;
 - sinon, vault : cibles des `@imports` du `CLAUDE.md` du dossier, sinon chemin absolu déclaré dans
   `~/.claude/CLAUDE.md`, sinon `~/vault` ;
 - fiche : `repo:` égal au remote `origin` normalisé, sinon un `dossier-travail:` égal au dossier ou
   à un ancêtre, sinon, dans un dépôt git seulement, slug égal au nom du dossier.
 
-Lire ensuite `_Meta/Schema.md` du vault trouvé.
+Lire ensuite `_Meta/Schema.md` du vault trouvé, sauf en mode `none`.
 
 ### 2. Suivre le mode
 - `mode: vault` : dérouler `references/mode-vault.md`.
@@ -52,6 +59,8 @@ fusionner les redites, élaguer le bruit en préservant décisions et raison, st
 engagements vivants et wikilinks. Quoi intégrer, garder et élaguer : `references/curation.md`,
 sections 1 à 3. Le récit daté (réunion, avancement, échange) ne s'élague pas : il entre complet en
 tête de `## Journal`, en ajout seul (`curation.md`, section 7). Les hooks du vault posent `updated`.
+Sous Codex, utiliser `apply_patch` et vérifier la fiche après écriture. Si les permissions
+empêchent la mise à jour, signaler ce qui reste à reporter, sans en créer de copie dans le dépôt.
 
 ### 4. Rendre compte
 Résumer après coup, avec le contenu que la référence du mode demande. Si rien de substantiel n'a

@@ -12,7 +12,7 @@
 #
 # Seuils, lus dans `{vault}/_Meta/hooks.conf` : SYNC_MIN_KB (40) de transcript écrits depuis le dernier sync ET
 # SYNC_MIN_MINUTES (20) écoulées. Opt-out : SYNC_NUDGE=0 (plus rien) ou SYNC_NUDGE=vault (pas depuis les dossiers de travail).
-# Depuis un worktree git lié (sous-agent de ticket), pas de rappel sauf SYNC_NUDGE_WORKTREES=1.
+# Depuis un worktree git lié, pas de rappel sauf SYNC_NUDGE_WORKTREES=1.
 # Marqueur par session : ${XDG_CACHE_HOME:-~/.cache}/second-cerveau/sync-nudge/<session_id>
 # (contenu = taille du transcript au dernier sync, mtime = quand). Dépendances : bash + python3 (+ git dans un dépôt).
 
@@ -25,22 +25,9 @@ active="$(printf '%s' "$HOOK_INPUT" | python3 -c 'import sys,json
 try: print("1" if json.load(sys.stdin).get("stop_hook_active") else "0")
 except Exception: print("0")' 2>/dev/null)"
 
-DIR="${CLAUDE_PROJECT_DIR:-}"; [ -n "$DIR" ] || DIR="$(stdin_field cwd)"; [ -n "$DIR" ] || exit 0
-eval "$(python3 "$(dirname "$0")/vault-resolve.py" --shell "$DIR" 2>/dev/null)" || exit 0
-case "${MODE:-none}" in vault|projet) ;; *) exit 0 ;; esac
-
-case "$(vault_conf "$VAULT" SYNC_NUDGE 1)" in
-  0|off|false|no|non) exit 0 ;;
-  vault) [ "$MODE" = vault ] || exit 0 ;;
-esac
-
-# Worktree git lié (sous-agent de ticket : Paseo `~/.paseo/worktrees/`, `.claude/worktrees/`) : pas de rappel.
-# Plusieurs builders parallèles écriraient la même fiche projet ; l'orchestrateur, dans le checkout principal,
-# synchronise une fois. SYNC_NUDGE_WORKTREES=1 rétablit le rappel dans les worktrees.
-if [ "$MODE" = projet ] && [ "$(vault_conf "$VAULT" SYNC_NUDGE_WORKTREES 0)" != 1 ]; then
-  gd="$(git -C "$DIR" rev-parse --git-dir 2>/dev/null)"; gcd="$(git -C "$DIR" rev-parse --git-common-dir 2>/dev/null)"
-  if [ -n "$gd" ] && [ -n "$gcd" ] && [ "$(cd "$DIR" && cd "$gd" && pwd -P)" != "$(cd "$DIR" && cd "$gcd" && pwd -P)" ]; then exit 0; fi
-fi
+DIR="$(vault_session_dir)"
+vault_sync_scope "$DIR" || exit 0
+[ "$SKIP_NUDGE" = 0 ] || exit 0
 MIN_KB="$(vault_conf "$VAULT" SYNC_MIN_KB 40)"; MIN_MIN="$(vault_conf "$VAULT" SYNC_MIN_MINUTES 20)"
 
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/second-cerveau/sync-nudge"; mkdir -p "$dir" 2>/dev/null || exit 0
@@ -93,6 +80,17 @@ with open(transcript, "rb") as fh:
                 if c.get("name") == "Skill" and SYNC.search(str(inp.get("skill", ""))): found = True
                 if sheet and c.get("name") in ("Write", "Edit", "MultiEdit") and inp.get("file_path") \
                         and os.path.realpath(inp["file_path"]) == sheet: found = True
+        elif sheet and d.get("type") == "event_msg":
+            # Codex consigne le résultat du patch séparément de la demande d'édition.
+            payload = d.get("payload") or {}
+            item = payload.get("item") or {}
+            if (payload.get("type") == "item_completed" and item.get("type") == "FileChange"
+                    and item.get("status") == "completed"):
+                changes = item.get("changes")
+                found = isinstance(changes, dict) and any(
+                    isinstance(change, dict) and change.get("type") in ("add", "update")
+                    and os.path.realpath(change.get("move_path") or path) == sheet
+                    for path, change in changes.items())
         if found: hit = (fh.tell(), d.get("timestamp") or "")
 if hit:
     offset, ts = hit

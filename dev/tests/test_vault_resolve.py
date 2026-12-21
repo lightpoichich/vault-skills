@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests de hooks/vault-resolve.py et du hook Stop hooks/vault-sync-nudge.sh.
+"""Tests de résolution et des hooks SessionStart et Stop depuis un projet.
 
   python3 dev/tests/test_vault_resolve.py
 
@@ -10,6 +10,7 @@ import json, os, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RESOLVE = os.path.join(ROOT, "hooks", "vault-resolve.py")
+HEALTH = os.path.join(ROOT, "hooks", "vault-health.sh")
 NUDGE = os.path.join(ROOT, "hooks", "vault-sync-nudge.sh")
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
 
@@ -71,6 +72,11 @@ class Base(unittest.TestCase):
         r = subprocess.run([sys.executable, RESOLVE, d], env=self.env, capture_output=True, text=True, check=True)
         return json.loads(r.stdout)
 
+    def start(self, d):
+        r = subprocess.run(["bash", HEALTH], input=json.dumps({"cwd": d}), env=self.env, timeout=5,
+                           capture_output=True, text=True, check=True)
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout.strip() else ""
+
     def nudge(self, d):
         transcript = os.path.join(self.home, "transcript.jsonl")
         write(transcript, "x" * 2048)
@@ -106,6 +112,14 @@ class Resolve(Base):
         d = self.repo("code", "beta-local")
         sheet(self.vault, "beta", dossier_travail=d)
         self.assertProjet(d, "beta", "dossier-travail")
+
+    def test_worktree_retrouve_le_sous_projet_du_checkout_principal(self):
+        main = self.repo("code", "mono")
+        sheet(self.vault, "beta", dossier_travail=self.mkdir("code", "mono", "api"))
+        wt = os.path.join(self.home, "worktrees", "ticket")
+        self.git(main, "worktree", "add", "-q", wt)
+        self.assertProjet(self.mkdir("worktrees", "ticket", "api"), "beta", "dossier-travail")
+        self.assertEqual(self.resolve(wt)["mode"], "none")
 
     def test_depot_relie_par_slug(self):
         sheet(self.vault, "gamma")
@@ -156,6 +170,37 @@ class Resolve(Base):
 
 
 class Nudge(Base):
+    def test_fiche_signalee_sans_son_contenu_et_rappel_dans_la_copie_principale(self):
+        main = self.repo("code", "alpha", remote="https://github.com/org/alpha")
+        sheet(self.vault, "alpha", repo="https://github.com/org/alpha", client="hors-contexte")
+        wt = os.path.join(self.home, "worktrees", "ticket")
+        self.git(main, "worktree", "add", "-q", wt)
+        self.env["CLAUDE_PROJECT_DIR"] = main
+        main_ctx = self.start(main)
+        self.assertIn(self.resolve(main)["sheet"], main_ctx)
+        self.assertNotIn("hors-contexte", main_ctx)
+        self.assertIn("sync-vault", main_ctx)
+        wt_ctx = self.start(wt)
+        self.assertIn(self.resolve(main)["sheet"], wt_ctx)
+        self.assertIn("session principale", wt_ctx)
+        self.assertNotIn("sync-vault", wt_ctx)
+        self.assertIsNone(self.nudge(wt))
+        self.assertEqual(self.start(self.mkdir("sans-lien")), "")
+        self.assertEqual(self.start("."), "")
+        self.assertEqual(self.start(""), main_ctx)
+
+    def test_demarrage_respecte_les_reglages_de_sync(self):
+        main = self.repo("code", "alpha")
+        sheet(self.vault, "alpha")
+        wt = os.path.join(self.home, "worktrees", "ticket")
+        self.git(main, "worktree", "add", "-q", wt)
+        conf = os.path.join(self.vault, "_Meta", "hooks.conf")
+        write(conf, "SYNC_NUDGE=vault\n")
+        self.assertEqual(self.start(main), "")
+        write(conf, "SYNC_MIN_KB=0\nSYNC_MIN_MINUTES=0\nSYNC_NUDGE_WORKTREES=1\n")
+        self.assertIn("sync-vault", self.start(wt))
+        self.assertIsNotNone(self.nudge(wt))
+
     def test_vault(self):
         out = self.nudge(self.vault)
         self.assertEqual(out["decision"], "block")
@@ -255,6 +300,21 @@ class NudgeSyncFaitSansRappel(Base):
         sheet(self.vault, "delta", dossier_travail=d)
         out = self.run_nudge(d, [line("filler", n=4000), line("edit", path=os.path.join(d, "notes.md"))])
         self.assertIn("mode projet", out["reason"])
+
+    def test_codex_seul_un_patch_reussi_sur_la_fiche_repart_de_zero(self):
+        d = self.repo("code", "alpha")
+        sheet(self.vault, "alpha")
+        note = os.path.join(self.home, "vault", "10-Projects", "alpha", "alpha.md")
+        def patch(path, status="completed", action="update"):
+            item = {"type": "FileChange", "status": status, "changes": {path: {"type": action}}}
+            return json.dumps({"type": "event_msg", "payload": {"type": "item_completed", "item": item}})
+
+        lines = [line("filler", n=4000), patch(note, "failed"), patch(note, action="delete"),
+                 patch(os.path.join(d, "alpha.md"))]
+        self.assertIsNotNone(self.run_nudge(d, lines))
+        lines.append(patch(note))
+        self.assertIsNone(self.run_nudge(d, lines))
+        self.assertIsNotNone(self.run_nudge(d, lines + [line("filler", n=4000)]))
 
     def test_mode_vault_fiche_ecrite_rappel(self):
         # Depuis le vault, écrire une fiche n'est pas une sync : les décisions touchent souvent d'autres fiches.

@@ -33,7 +33,7 @@ sauvegarde du dossier fait foi). Dépendances : python3 (+ git pour trouver la r
 """
 import sys
 sys.dont_write_bytecode = True                             # lecture seule : pas de __pycache__ dans le plugin
-import datetime as dt, hashlib, importlib.util, json, os, re, shutil, subprocess, tempfile, unicodedata
+import datetime as dt, hashlib, importlib.util, json, os, re, shutil, tempfile, unicodedata
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,21 +166,6 @@ def sanitize(path):
     return s if len(s) <= 200 else f"{s[:200]}-{_base36(abs(_kme(path)))}"
 
 
-def git_root(d):
-    """Racine de la copie de travail principale : celle du dépôt pour un worktree lié, sinon --show-toplevel."""
-    def run(*a):
-        try:
-            r = subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, timeout=5)
-            return r.stdout.strip() if r.returncode == 0 else ""
-        except Exception:
-            return ""
-    common = run("rev-parse", "--path-format=absolute", "--git-common-dir")
-    if common and os.path.basename(common.rstrip("/")) == ".git":
-        return os.path.realpath(os.path.dirname(common.rstrip("/")))
-    top = run("rev-parse", "--show-toplevel")
-    return os.path.realpath(top) if top else None
-
-
 def read_json(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -214,7 +199,7 @@ def configured_dir(workdir, root=None):
 
 def memory_dir(workdir):
     workdir = os.path.realpath(os.path.expanduser(workdir))
-    root = git_root(workdir) or workdir
+    root = _vr.git_root(workdir) or workdir
     cfg, src = configured_dir(workdir, root)
     if cfg:
         return cfg, src
